@@ -1,0 +1,127 @@
+.circuit-editor {
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	background: var(--background-primary);
+	margin: 0.5em 0;
+	overflow: hidden;
+}
+
+.circuit-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.5em;
+	padding: 0.4em 0.6em;
+	border-bottom: 1px solid var(--background-modifier-border);
+	background: var(--background-secondary);
+}
+
+.circuit-toolbar-group {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 0.3em;
+	padding-right: 0.6em;
+	border-right: 1px solid var(--background-modifier-border);
+}
+
+.circuit-toolbar-group:last-child {
+	border-right: none;
+}
+
+.circuit-tool-btn {
+	font-size: 0.8em;
+	padding: 0.25em 0.6em;
+	border-radius: var(--radius-s);
+	border: 1px solid var(--background-modifier-border);
+	background: var(--background-primary);
+	cursor: pointer;
+	color: var(--text-normal);
+}
+
+.circuit-tool-btn:hover {
+	background: var(--background-modifier-hover);
+}
+
+.circuit-tool-btn.is-active {
+	background: var(--interactive-accent);
+	color: var(--text-on-accent);
+	border-color: var(--interactive-accent);
+}
+
+.circuit-tool-btn-danger:hover {
+	background: var(--background-modifier-error);
+	color: var(--text-on-accent);
+}
+
+.circuit-canvas {
+	display: block;
+	width: 100%;
+	height: 420px;
+	background: var(--background-primary);
+	color: var(--text-normal);
+	cursor: crosshair;
+}
+
+.circuit-readonly .circuit-canvas {
+	cursor: default;
+}
+
+.circuit-grid-line {
+	stroke: var(--background-modifier-border);
+	stroke-width: 1;
+	opacity: 0.6;
+}
+
+.circuit-component {
+	color: var(--text-normal);
+}
+
+.circuit-terminal {
+	fill: var(--interactive-accent);
+	fill-opacity: 0;
+	stroke: none;
+	cursor: crosshair;
+}
+
+.circuit-component:hover .circuit-terminal {
+	fill-opacity: 0.35;
+}
+
+.circuit-selection-box {
+	fill: none;
+	stroke: var(--interactive-accent);
+	stroke-width: 1.5;
+	stroke-dasharray: 4 3;
+	rx: 4;
+}
+
+.circuit-wire {
+	stroke: var(--text-normal);
+	stroke-width: 2;
+	fill: none;
+}
+
+.circuit-wire.is-selected {
+	stroke: var(--interactive-accent);
+	stroke-width: 3;
+}
+
+.circuit-wire-hit {
+	stroke: transparent;
+	stroke-width: 12;
+	fill: none;
+	cursor: pointer;
+}
+
+.circuit-wire-draft {
+	stroke: var(--interactive-accent);
+	stroke-width: 2;
+	stroke-dasharray: 5 4;
+	fill: none;
+	pointer-events: none;
+}
+
+.circuit-label {
+	fill: var(--text-muted);
+	font-size: 11px;
+	font-family: var(--font-interface);
+}

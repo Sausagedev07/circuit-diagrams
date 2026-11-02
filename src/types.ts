@@ -1,0 +1,47 @@
+export type ComponentType =
+	| "battery"
+	| "resistor"
+	| "capacitor"
+	| "inductor"
+	| "led"
+	| "diode"
+	| "switch"
+	| "ground"
+	| "bulb"
+	| "ammeter"
+	| "voltmeter"
+	| "node";
+
+export interface CircuitComponent {
+	id: string;
+	type: ComponentType;
+	x: number;
+	y: number;
+	/** rotation in degrees, multiple of 90 */
+	rotation: number;
+	label?: string;
+}
+
+export type TerminalName = "a" | "b";
+
+export interface TerminalRef {
+	componentId: string;
+	terminal: TerminalName;
+}
+
+export interface Wire {
+	id: string;
+	from: TerminalRef;
+	to: TerminalRef;
+}
+
+export interface CircuitData {
+	components: CircuitComponent[];
+	wires: Wire[];
+	/** grid size used when placing/snapping components */
+	grid?: number;
+}
+
+export function emptyCircuit(): CircuitData {
+	return { components: [], wires: [], grid: 20 };
+}

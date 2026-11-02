@@ -1,0 +1,10 @@
+{
+  "id": "circuit-diagrams",
+  "name": "Circuit Diagrams",
+  "version": "1.0.0",
+  "minAppVersion": "1.4.0",
+  "description": "Erstelle und bearbeite elektrische Schaltpläne direkt in deinen Notizen.",
+  "author": "Paul",
+  "authorUrl": "",
+  "isDesktopOnly": false
+}

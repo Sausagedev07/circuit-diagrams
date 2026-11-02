@@ -1,0 +1,448 @@
+import { CircuitComponent, CircuitData, ComponentType, TerminalName, Wire } from "./types";
+import { COMPONENT_DEFS, drawComponentSymbol, getLocalTerminalPos } from "./components";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const CANVAS_W = 900;
+const CANVAS_H = 560;
+
+function el<K extends keyof SVGElementTagNameMap>(
+	tag: K,
+	attrs: Record<string, string | number> = {}
+): SVGElementTagNameMap[K] {
+	const e = document.createElementNS(SVG_NS, tag) as SVGElementTagNameMap[K];
+	for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+	return e;
+}
+
+function uid(): string {
+	return Math.random().toString(36).slice(2, 10);
+}
+
+function rotatePoint(x: number, y: number, deg: number): { x: number; y: number } {
+	const rad = (deg * Math.PI) / 180;
+	const cos = Math.cos(rad);
+	const sin = Math.sin(rad);
+	return { x: x * cos - y * sin, y: x * sin + y * cos };
+}
+
+export interface CircuitEditorOptions {
+	readOnly?: boolean;
+}
+
+/**
+ * Interactive SVG editor for building electrical circuit diagrams.
+ * Mutates the given CircuitData in place and calls onChange after
+ * every discrete, undo-worthy action (not on every pointer move).
+ */
+export class CircuitEditor {
+	private container: HTMLElement;
+	private data: CircuitData;
+	private onChange: (data: CircuitData) => void;
+	private readOnly: boolean;
+
+	private root: HTMLElement;
+	private svg: SVGSVGElement;
+	private toolbar: HTMLElement;
+
+	private placing: ComponentType | null = null;
+	private selected: { kind: "component" | "wire"; id: string } | null = null;
+
+	private dragging: { id: string; offsetX: number; offsetY: number } | null = null;
+	private wireDraft: { from: { componentId: string; terminal: TerminalName }; x: number; y: number } | null = null;
+
+	constructor(container: HTMLElement, data: CircuitData, onChange: (data: CircuitData) => void, options: CircuitEditorOptions = {}) {
+		this.container = container;
+		this.data = data;
+		this.onChange = onChange;
+		this.readOnly = !!options.readOnly;
+
+		this.root = this.container.createDiv({ cls: "circuit-editor" });
+		this.toolbar = this.root.createDiv({ cls: "circuit-toolbar" });
+		this.svg = el("svg", {
+			viewBox: `0 0 ${CANVAS_W} ${CANVAS_H}`,
+			class: "circuit-canvas",
+		});
+		this.svg.setAttribute("tabindex", "0");
+		this.root.appendChild(this.svg);
+
+		if (!this.readOnly) {
+			this.buildToolbar();
+			this.bindEvents();
+		} else {
+			this.root.addClass("circuit-readonly");
+		}
+
+		this.render();
+	}
+
+	destroy() {
+		this.root.remove();
+	}
+
+	// ---------------------------------------------------------------- toolbar
+
+	private buildToolbar() {
+		const paletteGroup = this.toolbar.createDiv({ cls: "circuit-toolbar-group" });
+		for (const def of COMPONENT_DEFS) {
+			if (def.type === "node") continue;
+			const btn = paletteGroup.createEl("button", { cls: "circuit-tool-btn", text: def.label });
+			btn.title = def.label;
+			btn.addEventListener("click", () => {
+				this.placing = this.placing === def.type ? null : def.type;
+				this.selected = null;
+				this.updateToolbarActiveState();
+				this.render();
+			});
+			btn.dataset.type = def.type;
+		}
+
+		const actionGroup = this.toolbar.createDiv({ cls: "circuit-toolbar-group" });
+
+		const rotateBtn = actionGroup.createEl("button", { cls: "circuit-tool-btn", text: "⟳ Drehen" });
+		rotateBtn.addEventListener("click", () => this.rotateSelected());
+
+		const deleteBtn = actionGroup.createEl("button", { cls: "circuit-tool-btn", text: "🗑 Löschen" });
+		deleteBtn.addEventListener("click", () => this.deleteSelected());
+
+		const renameBtn = actionGroup.createEl("button", { cls: "circuit-tool-btn", text: "✎ Label" });
+		renameBtn.addEventListener("click", () => this.renameSelected());
+
+		const clearBtn = actionGroup.createEl("button", { cls: "circuit-tool-btn circuit-tool-btn-danger", text: "Alles löschen" });
+		clearBtn.addEventListener("click", () => {
+			if (!confirm("Gesamten Schaltplan löschen?")) return;
+			this.data.components = [];
+			this.data.wires = [];
+			this.selected = null;
+			this.commit();
+		});
+	}
+
+	private updateToolbarActiveState() {
+		this.toolbar.querySelectorAll(".circuit-tool-btn").forEach((b) => b.removeClass("is-active"));
+		if (this.placing) {
+			const btn = this.toolbar.querySelector(`[data-type="${this.placing}"]`);
+			btn?.addClass("is-active");
+		}
+	}
+
+	// ----------------------------------------------------------------- events
+
+	private bindEvents() {
+		this.svg.addEventListener("mousedown", (e) => this.onMouseDown(e));
+		this.svg.addEventListener("mousemove", (e) => this.onMouseMove(e));
+		window.addEventListener("mouseup", (e) => this.onMouseUp(e));
+		this.svg.addEventListener("keydown", (e) => this.onKeyDown(e));
+		this.svg.addEventListener("dblclick", (e) => {
+			const target = this.hitComponent(e);
+			if (target) this.renameComponent(target.id);
+		});
+	}
+
+	private svgPoint(e: MouseEvent): { x: number; y: number } {
+		const rect = this.svg.getBoundingClientRect();
+		const x = ((e.clientX - rect.left) / rect.width) * CANVAS_W;
+		const y = ((e.clientY - rect.top) / rect.height) * CANVAS_H;
+		return { x, y };
+	}
+
+	private snap(v: number): number {
+		const grid = this.data.grid ?? 20;
+		return Math.round(v / grid) * grid;
+	}
+
+	private hitComponent(e: MouseEvent): CircuitComponent | null {
+		let node = e.target as Element | null;
+		while (node && node !== this.svg) {
+			const id = (node as SVGElement).dataset?.componentId;
+			if (id) return this.data.components.find((c) => c.id === id) ?? null;
+			node = node.parentElement;
+		}
+		return null;
+	}
+
+	private hitTerminal(e: MouseEvent): { componentId: string; terminal: TerminalName } | null {
+		let node = e.target as Element | null;
+		while (node && node !== this.svg) {
+			const svgEl = node as SVGElement;
+			if (svgEl.dataset?.terminal && svgEl.dataset?.componentId) {
+				return { componentId: svgEl.dataset.componentId, terminal: svgEl.dataset.terminal as TerminalName };
+			}
+			node = node.parentElement;
+		}
+		return null;
+	}
+
+	private hitWire(e: MouseEvent): Wire | null {
+		let node = e.target as Element | null;
+		while (node && node !== this.svg) {
+			const id = (node as SVGElement).dataset?.wireId;
+			if (id) return this.data.wires.find((w) => w.id === id) ?? null;
+			node = node.parentElement;
+		}
+		return null;
+	}
+
+	private onMouseDown(e: MouseEvent) {
+		if (this.readOnly) return;
+		const p = this.svgPoint(e);
+
+		if (this.placing) {
+			const type = this.placing;
+			const comp: CircuitComponent = {
+				id: uid(),
+				type,
+				x: this.snap(p.x),
+				y: this.snap(p.y),
+				rotation: 0,
+			};
+			this.data.components.push(comp);
+			this.selected = { kind: "component", id: comp.id };
+			this.commit();
+			return;
+		}
+
+		const terminal = this.hitTerminal(e);
+		if (terminal) {
+			this.wireDraft = { from: terminal, x: p.x, y: p.y };
+			this.render();
+			return;
+		}
+
+		const comp = this.hitComponent(e);
+		if (comp) {
+			this.selected = { kind: "component", id: comp.id };
+			this.dragging = { id: comp.id, offsetX: p.x - comp.x, offsetY: p.y - comp.y };
+			this.render();
+			return;
+		}
+
+		const wire = this.hitWire(e);
+		if (wire) {
+			this.selected = { kind: "wire", id: wire.id };
+			this.render();
+			return;
+		}
+
+		this.selected = null;
+		this.render();
+	}
+
+	private onMouseMove(e: MouseEvent) {
+		if (this.readOnly) return;
+		const p = this.svgPoint(e);
+
+		if (this.dragging) {
+			const comp = this.data.components.find((c) => c.id === this.dragging!.id);
+			if (comp) {
+				comp.x = this.snap(p.x - this.dragging.offsetX);
+				comp.y = this.snap(p.y - this.dragging.offsetY);
+				this.render();
+			}
+			return;
+		}
+
+		if (this.wireDraft) {
+			this.wireDraft.x = p.x;
+			this.wireDraft.y = p.y;
+			this.render();
+		}
+	}
+
+	private onMouseUp(e: MouseEvent) {
+		if (this.readOnly) return;
+
+		if (this.dragging) {
+			this.dragging = null;
+			this.commit();
+			return;
+		}
+
+		if (this.wireDraft) {
+			const from = this.wireDraft.from;
+			const target = this.hitTerminal(e);
+			this.wireDraft = null;
+			if (target && !(target.componentId === from.componentId && target.terminal === from.terminal)) {
+				const exists = this.data.wires.some(
+					(w) =>
+						(w.from.componentId === from.componentId && w.from.terminal === from.terminal && w.to.componentId === target.componentId && w.to.terminal === target.terminal) ||
+						(w.to.componentId === from.componentId && w.to.terminal === from.terminal && w.from.componentId === target.componentId && w.from.terminal === target.terminal)
+				);
+				if (!exists) {
+					this.data.wires.push({ id: uid(), from, to: target });
+					this.commit();
+					return;
+				}
+			}
+			this.render();
+		}
+	}
+
+	private onKeyDown(e: KeyboardEvent) {
+		if (this.readOnly) return;
+		if (e.key === "Delete" || e.key === "Backspace") {
+			e.preventDefault();
+			this.deleteSelected();
+		} else if (e.key.toLowerCase() === "r") {
+			this.rotateSelected();
+		} else if (e.key === "Escape") {
+			this.placing = null;
+			this.selected = null;
+			this.updateToolbarActiveState();
+			this.render();
+		}
+	}
+
+	// ---------------------------------------------------------------- actions
+
+	private rotateSelected() {
+		if (!this.selected || this.selected.kind !== "component") return;
+		const comp = this.data.components.find((c) => c.id === this.selected!.id);
+		if (!comp) return;
+		comp.rotation = (comp.rotation + 90) % 360;
+		this.commit();
+	}
+
+	private deleteSelected() {
+		if (!this.selected) return;
+		if (this.selected.kind === "component") {
+			this.data.components = this.data.components.filter((c) => c.id !== this.selected!.id);
+			this.data.wires = this.data.wires.filter((w) => w.from.componentId !== this.selected!.id && w.to.componentId !== this.selected!.id);
+		} else {
+			this.data.wires = this.data.wires.filter((w) => w.id !== this.selected!.id);
+		}
+		this.selected = null;
+		this.commit();
+	}
+
+	private renameSelected() {
+		if (!this.selected || this.selected.kind !== "component") return;
+		this.renameComponent(this.selected.id);
+	}
+
+	private renameComponent(id: string) {
+		const comp = this.data.components.find((c) => c.id === id);
+		if (!comp) return;
+		const next = prompt("Label für dieses Bauteil:", comp.label ?? "");
+		if (next === null) return;
+		comp.label = next.trim() || undefined;
+		this.commit();
+	}
+
+	private commit() {
+		this.onChange(this.data);
+		this.render();
+	}
+
+	// ---------------------------------------------------------------- render
+
+	private getWorldTerminalPos(componentId: string, terminal: TerminalName): { x: number; y: number } {
+		const comp = this.data.components.find((c) => c.id === componentId);
+		if (!comp) return { x: 0, y: 0 };
+		const local = getLocalTerminalPos(comp.type, terminal);
+		const rotated = rotatePoint(local.x, local.y, comp.rotation);
+		return { x: comp.x + rotated.x, y: comp.y + rotated.y };
+	}
+
+	private render() {
+		this.svg.empty();
+		this.updateToolbarActiveState();
+
+		// grid
+		const grid = this.data.grid ?? 20;
+		const gridGroup = el("g", { class: "circuit-grid" });
+		for (let x = 0; x <= CANVAS_W; x += grid) {
+			gridGroup.appendChild(el("line", { x1: x, y1: 0, x2: x, y2: CANVAS_H, class: "circuit-grid-line" }));
+		}
+		for (let y = 0; y <= CANVAS_H; y += grid) {
+			gridGroup.appendChild(el("line", { x1: 0, y1: y, x2: CANVAS_W, y2: y, class: "circuit-grid-line" }));
+		}
+		this.svg.appendChild(gridGroup);
+
+		// wires
+		for (const wire of this.data.wires) {
+			const p1 = this.getWorldTerminalPos(wire.from.componentId, wire.from.terminal);
+			const p2 = this.getWorldTerminalPos(wire.to.componentId, wire.to.terminal);
+			const isSelected = this.selected?.kind === "wire" && this.selected.id === wire.id;
+			const hit = el("line", {
+				x1: p1.x,
+				y1: p1.y,
+				x2: p2.x,
+				y2: p2.y,
+				class: "circuit-wire-hit",
+			});
+			hit.dataset.wireId = wire.id;
+			this.svg.appendChild(hit);
+			const line = el("line", {
+				x1: p1.x,
+				y1: p1.y,
+				x2: p2.x,
+				y2: p2.y,
+				class: isSelected ? "circuit-wire is-selected" : "circuit-wire",
+			});
+			line.dataset.wireId = wire.id;
+			this.svg.appendChild(line);
+		}
+
+		// wire being drawn
+		if (this.wireDraft) {
+			const p1 = this.getWorldTerminalPos(this.wireDraft.from.componentId, this.wireDraft.from.terminal);
+			this.svg.appendChild(
+				el("line", {
+					x1: p1.x,
+					y1: p1.y,
+					x2: this.wireDraft.x,
+					y2: this.wireDraft.y,
+					class: "circuit-wire-draft",
+				})
+			);
+		}
+
+		// components
+		for (const comp of this.data.components) {
+			const g = el("g", {
+				class: "circuit-component",
+				transform: `translate(${comp.x} ${comp.y}) rotate(${comp.rotation})`,
+			});
+			g.dataset.componentId = comp.id;
+			drawComponentSymbol(g, comp.type);
+
+			const isSelected = this.selected?.kind === "component" && this.selected.id === comp.id;
+			if (isSelected) {
+				const def = getLocalTerminalPos(comp.type, "a");
+				const bboxHalf = comp.type === "ground" ? 20 : comp.type === "node" ? 10 : 42;
+				g.appendChild(
+					el("rect", {
+						x: -bboxHalf,
+						y: -22,
+						width: bboxHalf * 2,
+						height: 44,
+						class: "circuit-selection-box",
+					})
+				);
+			}
+
+			// terminals (hit targets)
+			const terms: TerminalName[] = comp.type === "ground" || comp.type === "node" ? ["a"] : ["a", "b"];
+			for (const t of terms) {
+				const pos = getLocalTerminalPos(comp.type, t);
+				const dot = el("circle", { cx: pos.x, cy: pos.y, r: 7, class: "circuit-terminal" });
+				dot.dataset.componentId = comp.id;
+				dot.dataset.terminal = t;
+				g.appendChild(dot);
+			}
+
+			this.svg.appendChild(g);
+
+			if (comp.label) {
+				const labelText = el("text", {
+					x: comp.x,
+					y: comp.y - 26,
+					class: "circuit-label",
+					"text-anchor": "middle",
+				});
+				labelText.textContent = comp.label;
+				this.svg.appendChild(labelText);
+			}
+		}
+	}
+}
