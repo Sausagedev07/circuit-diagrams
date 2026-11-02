@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/logo.svg" width="96" height="96" alt="Circuit Diagrams Logo"></p>
+
 # Circuit Diagrams – Obsidian-Plugin
 
 Erstellt elektrische Schaltpläne direkt in deinen Notizen: ein interaktiver

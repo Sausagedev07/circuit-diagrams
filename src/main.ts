@@ -1,6 +1,7 @@
-import { MarkdownPostProcessorContext, MarkdownRenderChild, Plugin, TFile } from "obsidian";
+import { addIcon, MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, Plugin, TFile } from "obsidian";
 import { CircuitData, emptyCircuit } from "./types";
 import { CircuitEditor } from "./CircuitEditor";
+import { CIRCUIT_ICON_ID, CIRCUIT_ICON_SVG } from "./icon";
 
 const CODE_BLOCK_LANG = "circuit";
 
@@ -19,8 +20,15 @@ function parseCircuitData(source: string): CircuitData {
 	}
 }
 
+function insertCircuitTemplate(editor: { replaceSelection: (text: string) => void }) {
+	const template = "```circuit\n" + JSON.stringify(emptyCircuit(), null, 2) + "\n```\n";
+	editor.replaceSelection(template);
+}
+
 export default class CircuitDiagramsPlugin extends Plugin {
 	async onload() {
+		addIcon(CIRCUIT_ICON_ID, CIRCUIT_ICON_SVG);
+
 		this.registerMarkdownCodeBlockProcessor(CODE_BLOCK_LANG, (source, el, ctx) => {
 			this.renderCircuitBlock(source, el, ctx);
 		});
@@ -28,10 +36,13 @@ export default class CircuitDiagramsPlugin extends Plugin {
 		this.addCommand({
 			id: "insert-circuit-diagram",
 			name: "Schaltplan einfügen",
-			editorCallback: (editor) => {
-				const template = "```circuit\n" + JSON.stringify(emptyCircuit(), null, 2) + "\n```\n";
-				editor.replaceSelection(template);
-			},
+			editorCallback: (editor) => insertCircuitTemplate(editor),
+		});
+
+		this.addRibbonIcon(CIRCUIT_ICON_ID, "Schaltplan einfügen", () => {
+			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+			if (!view) return;
+			insertCircuitTemplate(view.editor);
 		});
 	}
 
