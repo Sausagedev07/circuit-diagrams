@@ -25,6 +25,22 @@ function rotatePoint(x: number, y: number, deg: number): { x: number; y: number 
 	return { x: x * cos - y * sin, y: x * sin + y * cos };
 }
 
+/**
+ * Schematic wires are drawn with right angles only, never diagonals: a
+ * horizontal run, a vertical run connecting at the midpoint x, then another
+ * horizontal run. Collapses to a straight line automatically when the two
+ * points already share an x or y.
+ */
+function orthogonalWirePoints(p1: { x: number; y: number }, p2: { x: number; y: number }): { x: number; y: number }[] {
+	if (p1.x === p2.x || p1.y === p2.y) return [p1, p2];
+	const midX = (p1.x + p2.x) / 2;
+	return [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
+}
+
+function pointsAttr(points: { x: number; y: number }[]): string {
+	return points.map((p) => `${p.x},${p.y}`).join(" ");
+}
+
 export type CircuitSelection = { kind: "component" | "wire"; id: string } | null;
 
 /**
@@ -426,21 +442,16 @@ export class CircuitEditor {
 		for (const wire of this.data.wires) {
 			const p1 = this.getWorldTerminalPos(wire.from.componentId, wire.from.terminal);
 			const p2 = this.getWorldTerminalPos(wire.to.componentId, wire.to.terminal);
+			const points = pointsAttr(orthogonalWirePoints(p1, p2));
 			const isSelected = this.uiState.selected?.kind === "wire" && this.uiState.selected.id === wire.id;
-			const hit = el("line", {
-				x1: p1.x,
-				y1: p1.y,
-				x2: p2.x,
-				y2: p2.y,
+			const hit = el("polyline", {
+				points,
 				class: "circuit-wire-hit",
 			});
 			hit.dataset.wireId = wire.id;
 			this.svg.appendChild(hit);
-			const line = el("line", {
-				x1: p1.x,
-				y1: p1.y,
-				x2: p2.x,
-				y2: p2.y,
+			const line = el("polyline", {
+				points,
 				class: isSelected ? "circuit-wire is-selected" : "circuit-wire",
 			});
 			line.dataset.wireId = wire.id;
@@ -451,12 +462,10 @@ export class CircuitEditor {
 		// wire being drawn
 		if (this.wireDraft) {
 			const p1 = this.getWorldTerminalPos(this.wireDraft.from.componentId, this.wireDraft.from.terminal);
+			const p2 = { x: this.wireDraft.x, y: this.wireDraft.y };
 			this.svg.appendChild(
-				el("line", {
-					x1: p1.x,
-					y1: p1.y,
-					x2: this.wireDraft.x,
-					y2: this.wireDraft.y,
+				el("polyline", {
+					points: pointsAttr(orthogonalWirePoints(p1, p2)),
 					class: "circuit-wire-draft",
 				})
 			);
