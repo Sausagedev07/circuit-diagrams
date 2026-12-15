@@ -163,6 +163,45 @@
 	font-family: var(--font-interface);
 }
 
+.circuit-annotation {
+	stroke: var(--text-accent, var(--text-normal));
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	fill: none;
+}
+
+.circuit-annotation.is-selected {
+	stroke: var(--interactive-accent);
+	stroke-width: 3;
+}
+
+.circuit-annotation-hit {
+	stroke: transparent;
+	stroke-width: 12;
+	fill: none;
+	cursor: pointer;
+}
+
+.circuit-annotation-arrowhead {
+	fill: var(--text-accent, var(--text-normal));
+}
+
+.circuit-annotation-draft {
+	stroke: var(--interactive-accent);
+	stroke-width: 2;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+	stroke-dasharray: 5 4;
+	fill: none;
+	pointer-events: none;
+}
+
+.circuit-annotation-draft-head {
+	fill: var(--interactive-accent);
+	pointer-events: none;
+}
+
 .circuit-label-modal-input {
 	width: 100%;
 	margin-top: 0.5em;

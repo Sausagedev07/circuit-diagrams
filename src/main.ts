@@ -14,6 +14,7 @@ function parseCircuitData(source: string): CircuitData {
 		return {
 			components: Array.isArray(parsed.components) ? parsed.components : [],
 			wires: Array.isArray(parsed.wires) ? parsed.wires : [],
+			annotations: Array.isArray(parsed.annotations) ? parsed.annotations : [],
 			grid: typeof parsed.grid === "number" ? parsed.grid : 20,
 		};
 	} catch (e) {

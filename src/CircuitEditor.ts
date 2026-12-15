@@ -1,4 +1,4 @@
-import { CircuitComponent, CircuitData, ComponentType, TerminalName, Wire } from "./types";
+import { Annotation, AnnotationKind, CircuitComponent, CircuitData, ComponentType, TerminalName, Wire } from "./types";
 import { COMPONENT_DEFS, drawComponentSymbol, getComponentDef, getLocalTerminalPos } from "./components";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -45,7 +45,20 @@ function pointsAttr(points: { x: number; y: number }[]): string {
 	return points.map((p) => `${p.x},${p.y}`).join(" ");
 }
 
-export type CircuitSelection = { kind: "component" | "wire"; id: string } | null;
+function distance(a: { x: number; y: number }, b: { x: number; y: number }): number {
+	return Math.hypot(b.x - a.x, b.y - a.y);
+}
+
+/** Triangle points for an arrowhead at `tip`, pointing away from `from`. */
+function arrowheadPoints(from: { x: number; y: number }, tip: { x: number; y: number }, size = 12): string {
+	const angle = Math.atan2(tip.y - from.y, tip.x - from.x);
+	const spread = Math.PI / 7;
+	const back1 = { x: tip.x - size * Math.cos(angle - spread), y: tip.y - size * Math.sin(angle - spread) };
+	const back2 = { x: tip.x - size * Math.cos(angle + spread), y: tip.y - size * Math.sin(angle + spread) };
+	return pointsAttr([tip, back1, back2]);
+}
+
+export type CircuitSelection = { kind: "component" | "wire" | "annotation"; id: string } | null;
 
 /**
  * Transient UI state (selection, active placing tool) that is NOT part of the
@@ -57,11 +70,12 @@ export type CircuitSelection = { kind: "component" | "wire"; id: string } | null
  */
 export interface CircuitUIState {
 	placing: ComponentType | null;
+	drawingTool: AnnotationKind | null;
 	selected: CircuitSelection;
 }
 
 export function createCircuitUIState(): CircuitUIState {
-	return { placing: null, selected: null };
+	return { placing: null, drawingTool: null, selected: null };
 }
 
 export interface CircuitEditorOptions {
@@ -97,6 +111,7 @@ export class CircuitEditor {
 	private dragging: { id: string; offsetX: number; offsetY: number } | null = null;
 	private wireDraft: { from: { componentId: string; terminal: TerminalName }; x: number; y: number } | null = null;
 	private bendDragging: { wireId: string } | null = null;
+	private annotationDraft: { kind: AnnotationKind; points: { x: number; y: number }[] } | null = null;
 
 	constructor(container: HTMLElement, data: CircuitData, onChange: (data: CircuitData) => void, options: CircuitEditorOptions = {}) {
 		this.container = container;
@@ -139,11 +154,31 @@ export class CircuitEditor {
 			btn.title = def.label;
 			btn.addEventListener("click", () => {
 				this.uiState.placing = this.uiState.placing === def.type ? null : def.type;
+				this.uiState.drawingTool = null;
 				this.uiState.selected = null;
 				this.updateToolbarActiveState();
 				this.render();
 			});
 			btn.dataset.type = def.type;
+		}
+
+		const drawGroup = this.toolbar.createDiv({ cls: "circuit-toolbar-group" });
+		const drawTools: { kind: AnnotationKind; label: string }[] = [
+			{ kind: "arrow", label: "→ Pfeil" },
+			{ kind: "line", label: "— Linie" },
+			{ kind: "freehand", label: "✎ Freihand" },
+		];
+		for (const tool of drawTools) {
+			const btn = drawGroup.createEl("button", { cls: "circuit-tool-btn", text: tool.label });
+			btn.title = tool.label;
+			btn.addEventListener("click", () => {
+				this.uiState.drawingTool = this.uiState.drawingTool === tool.kind ? null : tool.kind;
+				this.uiState.placing = null;
+				this.uiState.selected = null;
+				this.updateToolbarActiveState();
+				this.render();
+			});
+			btn.dataset.drawTool = tool.kind;
 		}
 
 		const actionGroup = this.toolbar.createDiv({ cls: "circuit-toolbar-group" });
@@ -158,22 +193,23 @@ export class CircuitEditor {
 		renameBtn.addEventListener("click", () => this.renameSelected());
 
 		const colorGroup = this.toolbar.createDiv({ cls: "circuit-toolbar-group circuit-color-group" });
-		colorGroup.createSpan({ cls: "circuit-color-label", text: "Kabelfarbe" });
+		colorGroup.createSpan({ cls: "circuit-color-label", text: "Farbe" });
 		const colorInput = colorGroup.createEl("input", { cls: "circuit-color-input" });
 		colorInput.type = "color";
-		colorInput.title = "Kabelfarbe ändern";
-		colorInput.addEventListener("input", () => this.recolorSelectedWire(colorInput.value));
+		colorInput.title = "Farbe ändern";
+		colorInput.addEventListener("input", () => this.recolorSelected(colorInput.value));
 		this.colorInput = colorInput;
 
 		const colorResetBtn = colorGroup.createEl("button", { cls: "circuit-tool-btn", text: "Standard" });
-		colorResetBtn.title = "Kabelfarbe zurücksetzen";
-		colorResetBtn.addEventListener("click", () => this.recolorSelectedWire(null));
+		colorResetBtn.title = "Farbe zurücksetzen";
+		colorResetBtn.addEventListener("click", () => this.recolorSelected(null));
 
 		const clearBtn = actionGroup.createEl("button", { cls: "circuit-tool-btn circuit-tool-btn-danger", text: "Alles löschen" });
 		clearBtn.addEventListener("click", () => {
 			if (!confirm("Gesamten Schaltplan löschen?")) return;
 			this.data.components = [];
 			this.data.wires = [];
+			this.data.annotations = [];
 			this.uiState.selected = null;
 			this.commit();
 		});
@@ -185,12 +221,21 @@ export class CircuitEditor {
 			const btn = this.toolbar.querySelector(`[data-type="${this.uiState.placing}"]`);
 			btn?.addClass("is-active");
 		}
+		if (this.uiState.drawingTool) {
+			const btn = this.toolbar.querySelector(`[data-draw-tool="${this.uiState.drawingTool}"]`);
+			btn?.addClass("is-active");
+		}
 
 		if (this.colorInput) {
-			const selectedWire =
-				this.uiState.selected?.kind === "wire" ? this.data.wires.find((w) => w.id === this.uiState.selected!.id) ?? null : null;
-			this.colorInput.disabled = !selectedWire;
-			this.colorInput.value = selectedWire?.color ?? "#8a8a8a";
+			const selected = this.uiState.selected;
+			const colored: { color?: string } | null =
+				selected?.kind === "wire"
+					? this.data.wires.find((w) => w.id === selected.id) ?? null
+					: selected?.kind === "annotation"
+					? this.data.annotations.find((a) => a.id === selected.id) ?? null
+					: null;
+			this.colorInput.disabled = !colored;
+			this.colorInput.value = colored?.color ?? "#8a8a8a";
 		}
 	}
 
@@ -269,9 +314,26 @@ export class CircuitEditor {
 		return null;
 	}
 
+	private hitAnnotation(e: MouseEvent): Annotation | null {
+		let node = e.target as Element | null;
+		while (node && node !== this.svg) {
+			const id = (node as SVGElement).dataset?.annotationId;
+			if (id) return this.data.annotations.find((a) => a.id === id) ?? null;
+			node = node.parentElement;
+		}
+		return null;
+	}
+
 	private onMouseDown(e: MouseEvent) {
 		if (this.readOnly) return;
 		const p = this.svgPoint(e);
+
+		if (this.uiState.drawingTool) {
+			const kind = this.uiState.drawingTool;
+			this.annotationDraft = { kind, points: kind === "freehand" ? [p] : [p, p] };
+			this.render();
+			return;
+		}
 
 		if (this.uiState.placing) {
 			const type = this.uiState.placing;
@@ -318,6 +380,13 @@ export class CircuitEditor {
 			return;
 		}
 
+		const annotation = this.hitAnnotation(e);
+		if (annotation) {
+			this.uiState.selected = { kind: "annotation", id: annotation.id };
+			this.render();
+			return;
+		}
+
 		this.uiState.selected = null;
 		this.render();
 	}
@@ -349,6 +418,19 @@ export class CircuitEditor {
 			this.wireDraft.x = p.x;
 			this.wireDraft.y = p.y;
 			this.render();
+			return;
+		}
+
+		if (this.annotationDraft) {
+			const points = this.annotationDraft.points;
+			if (this.annotationDraft.kind === "freehand") {
+				// Only add a point once the cursor has moved far enough that
+				// it won't just redraw the same pixel over and over.
+				if (distance(points[points.length - 1], p) >= 4) points.push(p);
+			} else {
+				points[points.length - 1] = p;
+			}
+			this.render();
 		}
 	}
 
@@ -364,6 +446,22 @@ export class CircuitEditor {
 		if (this.bendDragging) {
 			this.bendDragging = null;
 			this.commit();
+			return;
+		}
+
+		if (this.annotationDraft) {
+			const draft = this.annotationDraft;
+			this.annotationDraft = null;
+			const isDegenerate =
+				draft.points.length < 2 || (draft.kind !== "freehand" && distance(draft.points[0], draft.points[draft.points.length - 1]) < 4);
+			if (!isDegenerate) {
+				const annotation: Annotation = { id: uid(), kind: draft.kind, points: draft.points };
+				this.data.annotations.push(annotation);
+				this.uiState.selected = { kind: "annotation", id: annotation.id };
+				this.commit();
+				return;
+			}
+			this.render();
 			return;
 		}
 
@@ -396,7 +494,9 @@ export class CircuitEditor {
 			this.rotateSelected();
 		} else if (e.key === "Escape") {
 			this.uiState.placing = null;
+			this.uiState.drawingTool = null;
 			this.uiState.selected = null;
+			this.annotationDraft = null;
 			this.updateToolbarActiveState();
 			this.render();
 		}
@@ -414,11 +514,14 @@ export class CircuitEditor {
 
 	private deleteSelected() {
 		if (!this.uiState.selected) return;
+		const id = this.uiState.selected.id;
 		if (this.uiState.selected.kind === "component") {
-			this.data.components = this.data.components.filter((c) => c.id !== this.uiState.selected!.id);
-			this.data.wires = this.data.wires.filter((w) => w.from.componentId !== this.uiState.selected!.id && w.to.componentId !== this.uiState.selected!.id);
+			this.data.components = this.data.components.filter((c) => c.id !== id);
+			this.data.wires = this.data.wires.filter((w) => w.from.componentId !== id && w.to.componentId !== id);
+		} else if (this.uiState.selected.kind === "wire") {
+			this.data.wires = this.data.wires.filter((w) => w.id !== id);
 		} else {
-			this.data.wires = this.data.wires.filter((w) => w.id !== this.uiState.selected!.id);
+			this.data.annotations = this.data.annotations.filter((a) => a.id !== id);
 		}
 		this.uiState.selected = null;
 		this.commit();
@@ -438,11 +541,17 @@ export class CircuitEditor {
 		this.commit();
 	}
 
-	private recolorSelectedWire(color: string | null) {
-		if (!this.uiState.selected || this.uiState.selected.kind !== "wire") return;
-		const wire = this.data.wires.find((w) => w.id === this.uiState.selected!.id);
-		if (!wire) return;
-		wire.color = color ?? undefined;
+	private recolorSelected(color: string | null) {
+		if (!this.uiState.selected) return;
+		const id = this.uiState.selected.id;
+		const target =
+			this.uiState.selected.kind === "wire"
+				? this.data.wires.find((w) => w.id === id)
+				: this.uiState.selected.kind === "annotation"
+				? this.data.annotations.find((a) => a.id === id)
+				: undefined;
+		if (!target) return;
+		target.color = color ?? undefined;
 		this.commit();
 	}
 
@@ -582,6 +691,48 @@ export class CircuitEditor {
 				});
 				labelText.textContent = comp.label;
 				this.svg.appendChild(labelText);
+			}
+		}
+
+		// annotations (arrows/lines/freehand sketches) - drawn last so they
+		// sit on top and stay reachable even when overlapping a component.
+		for (const ann of this.data.annotations) {
+			const isSelected = this.uiState.selected?.kind === "annotation" && this.uiState.selected.id === ann.id;
+			const points = pointsAttr(ann.points);
+			const hit = el("polyline", { points, class: "circuit-annotation-hit" });
+			hit.dataset.annotationId = ann.id;
+			this.svg.appendChild(hit);
+			const visible = el("polyline", {
+				points,
+				class: isSelected ? "circuit-annotation is-selected" : "circuit-annotation",
+			});
+			visible.dataset.annotationId = ann.id;
+			if (ann.color) visible.style.stroke = ann.color;
+			this.svg.appendChild(visible);
+
+			if (ann.kind === "arrow" && ann.points.length >= 2) {
+				const head = el("polygon", {
+					points: arrowheadPoints(ann.points[ann.points.length - 2], ann.points[ann.points.length - 1]),
+					class: "circuit-annotation-arrowhead",
+				});
+				if (ann.color) head.style.fill = ann.color;
+				this.svg.appendChild(head);
+			}
+		}
+
+		// annotation currently being drawn
+		if (this.annotationDraft) {
+			const draft = this.annotationDraft;
+			this.svg.appendChild(
+				el("polyline", { points: pointsAttr(draft.points), class: "circuit-annotation-draft" })
+			);
+			if (draft.kind === "arrow" && draft.points.length >= 2) {
+				this.svg.appendChild(
+					el("polygon", {
+						points: arrowheadPoints(draft.points[draft.points.length - 2], draft.points[draft.points.length - 1]),
+						class: "circuit-annotation-arrowhead circuit-annotation-draft-head",
+					})
+				);
 			}
 		}
 	}

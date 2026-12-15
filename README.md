@@ -25,6 +25,10 @@ Schalter, Lampe, Amperemeter, Voltmeter, Erde (Ground).
 6. Bauteil/Kabel anklicken zum Auswählen, dann **⟳ Drehen**, **✎ Label**
    oder **🗑 Löschen** (auch per Taste `r`, `Entf`).
 7. Doppelklick auf ein Bauteil öffnet die Label-Eingabe direkt.
+8. Zusätzlich zu den Bauteilen gibt es Zeichenwerkzeuge (**→ Pfeil**,
+   **— Linie**, **✎ Freihand**) für freie Markierungen auf der Fläche, z. B.
+   um Stromrichtungen oder Notizen einzuzeichnen. Ziehen zum Zeichnen,
+   anklicken zum Auswählen, Farbe über den Farbwähler ändern.
 
 Alle Änderungen werden automatisch als JSON in den Code-Block der Notiz
 zurückgeschrieben – der Schaltplan ist also reiner Markdown-Text und

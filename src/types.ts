@@ -44,13 +44,25 @@ export interface Wire {
 	bendX?: number;
 }
 
+export type AnnotationKind = "line" | "arrow" | "freehand";
+
+/** Free-form markup drawn on the canvas (arrows, lines, sketches) - not part of the electrical circuit itself. */
+export interface Annotation {
+	id: string;
+	kind: AnnotationKind;
+	points: { x: number; y: number }[];
+	/** CSS color string; unset falls back to the theme's default annotation color */
+	color?: string;
+}
+
 export interface CircuitData {
 	components: CircuitComponent[];
 	wires: Wire[];
+	annotations: Annotation[];
 	/** grid size used when placing/snapping components */
 	grid?: number;
 }
 
 export function emptyCircuit(): CircuitData {
-	return { components: [], wires: [], grid: 20 };
+	return { components: [], wires: [], annotations: [], grid: 20 };
 }
