@@ -1,5 +1,5 @@
 import { CircuitComponent, CircuitData, ComponentType, TerminalName, Wire } from "./types";
-import { COMPONENT_DEFS, drawComponentSymbol, getLocalTerminalPos } from "./components";
+import { COMPONENT_DEFS, drawComponentSymbol, getComponentDef, getLocalTerminalPos } from "./components";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const CANVAS_W = 1400;
@@ -499,11 +499,21 @@ export class CircuitEditor {
 			this.svg.appendChild(g);
 
 			if (comp.label) {
+				// Anchor the label just outside the component's own footprint
+				// (past its terminal span), then rotate that anchor with the
+				// component so the label follows it without ever landing on
+				// top of the symbol. Text itself stays upright/readable.
+				const halfSpan = getComponentDef(comp.type).halfSpan;
+				const localAnchor = { x: halfSpan + 12, y: -10 };
+				const rotatedAnchor = rotatePoint(localAnchor.x, localAnchor.y, comp.rotation);
+				const textAnchor = rotatedAnchor.x > 2 ? "start" : rotatedAnchor.x < -2 ? "end" : "middle";
+
 				const labelText = el("text", {
-					x: comp.x,
-					y: comp.y - 26,
+					x: comp.x + rotatedAnchor.x,
+					y: comp.y + rotatedAnchor.y,
 					class: "circuit-label",
-					"text-anchor": "middle",
+					"text-anchor": textAnchor,
+					"dominant-baseline": "middle",
 				});
 				labelText.textContent = comp.label;
 				this.svg.appendChild(labelText);
