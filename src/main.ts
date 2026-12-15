@@ -2,6 +2,7 @@ import { addIcon, MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownVie
 import { CircuitData, emptyCircuit } from "./types";
 import { CircuitEditor, CircuitUIState, createCircuitUIState } from "./CircuitEditor";
 import { CIRCUIT_ICON_ID, CIRCUIT_ICON_SVG } from "./icon";
+import { requestLabelViaModal } from "./LabelModal";
 
 const CODE_BLOCK_LANG = "circuit";
 
@@ -85,7 +86,10 @@ export default class CircuitDiagramsPlugin extends Plugin {
 			saveTimeout = window.setTimeout(() => saveToFile(next), 150);
 		};
 
-		const editor = new CircuitEditor(el, data, scheduleSave, { uiState });
+		const editor = new CircuitEditor(el, data, scheduleSave, {
+			uiState,
+			requestLabel: (current) => requestLabelViaModal(this.app, current),
+		});
 
 		class CircuitRenderChild extends MarkdownRenderChild {
 			onunload() {

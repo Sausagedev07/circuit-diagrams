@@ -33,6 +33,8 @@ export interface Wire {
 	id: string;
 	from: TerminalRef;
 	to: TerminalRef;
+	/** CSS color string; unset falls back to the theme's default wire color */
+	color?: string;
 }
 
 export interface CircuitData {

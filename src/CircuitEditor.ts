@@ -47,6 +47,13 @@ export function createCircuitUIState(): CircuitUIState {
 export interface CircuitEditorOptions {
 	readOnly?: boolean;
 	uiState?: CircuitUIState;
+	/**
+	 * Asks the user for a new label, returning null if they cancel. Obsidian
+	 * runs inside Electron, where `window.prompt` is not implemented (it
+	 * returns immediately without showing anything), so the host app must
+	 * supply a real prompt (e.g. an Obsidian Modal) here.
+	 */
+	requestLabel?: (current: string) => Promise<string | null>;
 }
 
 /**
@@ -60,10 +67,12 @@ export class CircuitEditor {
 	private onChange: (data: CircuitData) => void;
 	private readOnly: boolean;
 	private uiState: CircuitUIState;
+	private requestLabel: (current: string) => Promise<string | null>;
 
 	private root: HTMLElement;
 	private svg: SVGSVGElement;
 	private toolbar: HTMLElement;
+	private colorInput: HTMLInputElement | null = null;
 
 	private dragging: { id: string; offsetX: number; offsetY: number } | null = null;
 	private wireDraft: { from: { componentId: string; terminal: TerminalName }; x: number; y: number } | null = null;
@@ -74,6 +83,7 @@ export class CircuitEditor {
 		this.onChange = onChange;
 		this.readOnly = !!options.readOnly;
 		this.uiState = options.uiState ?? createCircuitUIState();
+		this.requestLabel = options.requestLabel ?? (async (current) => window.prompt("Label für dieses Bauteil:", current));
 
 		this.root = this.container.createDiv({ cls: "circuit-editor" });
 		this.toolbar = this.root.createDiv({ cls: "circuit-toolbar" });
@@ -126,6 +136,18 @@ export class CircuitEditor {
 		const renameBtn = actionGroup.createEl("button", { cls: "circuit-tool-btn", text: "✎ Label" });
 		renameBtn.addEventListener("click", () => this.renameSelected());
 
+		const colorGroup = this.toolbar.createDiv({ cls: "circuit-toolbar-group circuit-color-group" });
+		colorGroup.createSpan({ cls: "circuit-color-label", text: "Kabelfarbe" });
+		const colorInput = colorGroup.createEl("input", { cls: "circuit-color-input" });
+		colorInput.type = "color";
+		colorInput.title = "Kabelfarbe ändern";
+		colorInput.addEventListener("input", () => this.recolorSelectedWire(colorInput.value));
+		this.colorInput = colorInput;
+
+		const colorResetBtn = colorGroup.createEl("button", { cls: "circuit-tool-btn", text: "Standard" });
+		colorResetBtn.title = "Kabelfarbe zurücksetzen";
+		colorResetBtn.addEventListener("click", () => this.recolorSelectedWire(null));
+
 		const clearBtn = actionGroup.createEl("button", { cls: "circuit-tool-btn circuit-tool-btn-danger", text: "Alles löschen" });
 		clearBtn.addEventListener("click", () => {
 			if (!confirm("Gesamten Schaltplan löschen?")) return;
@@ -142,6 +164,13 @@ export class CircuitEditor {
 			const btn = this.toolbar.querySelector(`[data-type="${this.uiState.placing}"]`);
 			btn?.addClass("is-active");
 		}
+
+		if (this.colorInput) {
+			const selectedWire =
+				this.uiState.selected?.kind === "wire" ? this.data.wires.find((w) => w.id === this.uiState.selected!.id) ?? null : null;
+			this.colorInput.disabled = !selectedWire;
+			this.colorInput.value = selectedWire?.color ?? "#8a8a8a";
+		}
 	}
 
 	// ----------------------------------------------------------------- events
@@ -153,7 +182,7 @@ export class CircuitEditor {
 		this.svg.addEventListener("keydown", (e) => this.onKeyDown(e));
 		this.svg.addEventListener("dblclick", (e) => {
 			const target = this.hitComponent(e);
-			if (target) this.renameComponent(target.id);
+			if (target) void this.renameComponent(target.id);
 		});
 	}
 
@@ -343,15 +372,23 @@ export class CircuitEditor {
 
 	private renameSelected() {
 		if (!this.uiState.selected || this.uiState.selected.kind !== "component") return;
-		this.renameComponent(this.uiState.selected.id);
+		void this.renameComponent(this.uiState.selected.id);
 	}
 
-	private renameComponent(id: string) {
+	private async renameComponent(id: string) {
 		const comp = this.data.components.find((c) => c.id === id);
 		if (!comp) return;
-		const next = prompt("Label für dieses Bauteil:", comp.label ?? "");
+		const next = await this.requestLabel(comp.label ?? "");
 		if (next === null) return;
 		comp.label = next.trim() || undefined;
+		this.commit();
+	}
+
+	private recolorSelectedWire(color: string | null) {
+		if (!this.uiState.selected || this.uiState.selected.kind !== "wire") return;
+		const wire = this.data.wires.find((w) => w.id === this.uiState.selected!.id);
+		if (!wire) return;
+		wire.color = color ?? undefined;
 		this.commit();
 	}
 
@@ -407,6 +444,7 @@ export class CircuitEditor {
 				class: isSelected ? "circuit-wire is-selected" : "circuit-wire",
 			});
 			line.dataset.wireId = wire.id;
+			if (wire.color) line.style.stroke = wire.color;
 			this.svg.appendChild(line);
 		}
 

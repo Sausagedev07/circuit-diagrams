@@ -52,6 +52,31 @@
 	color: var(--text-on-accent);
 }
 
+.circuit-color-group {
+	align-items: center;
+	gap: 0.4em;
+}
+
+.circuit-color-label {
+	font-size: 0.8em;
+	color: var(--text-muted);
+}
+
+.circuit-color-input {
+	width: 2em;
+	height: 1.8em;
+	padding: 0;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-s);
+	background: none;
+	cursor: pointer;
+}
+
+.circuit-color-input:disabled {
+	opacity: 0.4;
+	cursor: not-allowed;
+}
+
 .circuit-canvas {
 	display: block;
 	width: 100%;
@@ -128,4 +153,16 @@
 	fill: var(--text-muted);
 	font-size: 11px;
 	font-family: var(--font-interface);
+}
+
+.circuit-label-modal-input {
+	width: 100%;
+	margin-top: 0.5em;
+}
+
+.circuit-label-modal-buttons {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.5em;
+	margin-top: 1em;
 }
