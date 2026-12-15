@@ -7,8 +7,8 @@ SVG-Editor, eingebettet über einen ` ```circuit ` Code-Block.
 
 ## Bauteile
 
-Batterie, Widerstand, Kondensator, Spule, LED, Diode, Schalter, Lampe,
-Amperemeter, Voltmeter, Erde (Ground).
+Batterie, Gleichspannungsquelle, Widerstand, Kondensator, Spule, LED, Diode,
+Schalter, Lampe, Amperemeter, Voltmeter, Erde (Ground).
 
 ## Bedienung
 

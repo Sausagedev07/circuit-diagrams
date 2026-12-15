@@ -1,5 +1,6 @@
 export type ComponentType =
 	| "battery"
+	| "dcSource"
 	| "resistor"
 	| "capacitor"
 	| "inductor"

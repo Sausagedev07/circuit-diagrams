@@ -13,6 +13,7 @@ export interface ComponentDef {
 
 export const COMPONENT_DEFS: ComponentDef[] = [
 	{ type: "battery", label: "Batterie", halfSpan: 40 },
+	{ type: "dcSource", label: "Gleichspannungsquelle", halfSpan: 40 },
 	{ type: "resistor", label: "Widerstand", halfSpan: 40 },
 	{ type: "capacitor", label: "Kondensator", halfSpan: 40 },
 	{ type: "inductor", label: "Spule", halfSpan: 40 },
@@ -59,6 +60,32 @@ export function drawComponentSymbol(g: SVGGElement, type: ComponentType) {
 			g.appendChild(el("line", { x1: -8, y1: -16, x2: -8, y2: 16, stroke: "currentColor", "stroke-width": 3 }));
 			g.appendChild(el("line", { x1: 8, y1: -9, x2: 8, y2: 9, stroke: "currentColor", "stroke-width": 1.5 }));
 			g.appendChild(el("text", { x: -8, y: -22, "font-size": 11, "text-anchor": "middle", fill: "currentColor" })).textContent = "+";
+			break;
+		}
+		case "dcSource": {
+			g.appendChild(line(-40, 0, -16, 0));
+			g.appendChild(line(16, 0, 40, 0));
+			g.appendChild(el("circle", { cx: 0, cy: 0, r: 16, fill: "none", stroke: "currentColor", "stroke-width": 2 }));
+			const plus = el("text", {
+				x: 0,
+				y: -3,
+				"font-size": 13,
+				"text-anchor": "middle",
+				fill: "currentColor",
+				"font-family": "sans-serif",
+			});
+			plus.textContent = "+";
+			g.appendChild(plus);
+			const minus = el("text", {
+				x: 0,
+				y: 12,
+				"font-size": 15,
+				"text-anchor": "middle",
+				fill: "currentColor",
+				"font-family": "sans-serif",
+			});
+			minus.textContent = "–";
+			g.appendChild(minus);
 			break;
 		}
 		case "resistor": {
