@@ -2,8 +2,8 @@ import { CircuitComponent, CircuitData, ComponentType, TerminalName, Wire } from
 import { COMPONENT_DEFS, drawComponentSymbol, getLocalTerminalPos } from "./components";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const CANVAS_W = 900;
-const CANVAS_H = 560;
+const CANVAS_W = 1400;
+const CANVAS_H = 900;
 
 function el<K extends keyof SVGElementTagNameMap>(
 	tag: K,
@@ -25,8 +25,28 @@ function rotatePoint(x: number, y: number, deg: number): { x: number; y: number 
 	return { x: x * cos - y * sin, y: x * sin + y * cos };
 }
 
+export type CircuitSelection = { kind: "component" | "wire"; id: string } | null;
+
+/**
+ * Transient UI state (selection, active placing tool) that is NOT part of the
+ * saved circuit data. Obsidian re-renders the whole code block (destroying
+ * and recreating the CircuitEditor) whenever the underlying file changes -
+ * which this editor itself triggers on every edit. Passing the same
+ * `uiState` object back in on the next render lets selection/tool survive
+ * that remount instead of resetting on every action.
+ */
+export interface CircuitUIState {
+	placing: ComponentType | null;
+	selected: CircuitSelection;
+}
+
+export function createCircuitUIState(): CircuitUIState {
+	return { placing: null, selected: null };
+}
+
 export interface CircuitEditorOptions {
 	readOnly?: boolean;
+	uiState?: CircuitUIState;
 }
 
 /**
@@ -39,13 +59,11 @@ export class CircuitEditor {
 	private data: CircuitData;
 	private onChange: (data: CircuitData) => void;
 	private readOnly: boolean;
+	private uiState: CircuitUIState;
 
 	private root: HTMLElement;
 	private svg: SVGSVGElement;
 	private toolbar: HTMLElement;
-
-	private placing: ComponentType | null = null;
-	private selected: { kind: "component" | "wire"; id: string } | null = null;
 
 	private dragging: { id: string; offsetX: number; offsetY: number } | null = null;
 	private wireDraft: { from: { componentId: string; terminal: TerminalName }; x: number; y: number } | null = null;
@@ -55,6 +73,7 @@ export class CircuitEditor {
 		this.data = data;
 		this.onChange = onChange;
 		this.readOnly = !!options.readOnly;
+		this.uiState = options.uiState ?? createCircuitUIState();
 
 		this.root = this.container.createDiv({ cls: "circuit-editor" });
 		this.toolbar = this.root.createDiv({ cls: "circuit-toolbar" });
@@ -88,8 +107,8 @@ export class CircuitEditor {
 			const btn = paletteGroup.createEl("button", { cls: "circuit-tool-btn", text: def.label });
 			btn.title = def.label;
 			btn.addEventListener("click", () => {
-				this.placing = this.placing === def.type ? null : def.type;
-				this.selected = null;
+				this.uiState.placing = this.uiState.placing === def.type ? null : def.type;
+				this.uiState.selected = null;
 				this.updateToolbarActiveState();
 				this.render();
 			});
@@ -112,15 +131,15 @@ export class CircuitEditor {
 			if (!confirm("Gesamten Schaltplan löschen?")) return;
 			this.data.components = [];
 			this.data.wires = [];
-			this.selected = null;
+			this.uiState.selected = null;
 			this.commit();
 		});
 	}
 
 	private updateToolbarActiveState() {
 		this.toolbar.querySelectorAll(".circuit-tool-btn").forEach((b) => b.removeClass("is-active"));
-		if (this.placing) {
-			const btn = this.toolbar.querySelector(`[data-type="${this.placing}"]`);
+		if (this.uiState.placing) {
+			const btn = this.toolbar.querySelector(`[data-type="${this.uiState.placing}"]`);
 			btn?.addClass("is-active");
 		}
 	}
@@ -139,10 +158,18 @@ export class CircuitEditor {
 	}
 
 	private svgPoint(e: MouseEvent): { x: number; y: number } {
-		const rect = this.svg.getBoundingClientRect();
-		const x = ((e.clientX - rect.left) / rect.width) * CANVAS_W;
-		const y = ((e.clientY - rect.top) / rect.height) * CANVAS_H;
-		return { x, y };
+		// Use the SVG's own screen CTM rather than a linear mapping of the
+		// bounding rect: viewBox scaling can letterbox the content inside the
+		// viewport (e.g. when the container's aspect ratio differs from
+		// CANVAS_W/CANVAS_H), which a naive rect-based mapping gets wrong and
+		// places new components away from the actual click position.
+		const ctm = this.svg.getScreenCTM();
+		if (!ctm) return { x: 0, y: 0 };
+		const pt = this.svg.createSVGPoint();
+		pt.x = e.clientX;
+		pt.y = e.clientY;
+		const transformed = pt.matrixTransform(ctm.inverse());
+		return { x: transformed.x, y: transformed.y };
 	}
 
 	private snap(v: number): number {
@@ -186,8 +213,8 @@ export class CircuitEditor {
 		if (this.readOnly) return;
 		const p = this.svgPoint(e);
 
-		if (this.placing) {
-			const type = this.placing;
+		if (this.uiState.placing) {
+			const type = this.uiState.placing;
 			const comp: CircuitComponent = {
 				id: uid(),
 				type,
@@ -196,7 +223,7 @@ export class CircuitEditor {
 				rotation: 0,
 			};
 			this.data.components.push(comp);
-			this.selected = { kind: "component", id: comp.id };
+			this.uiState.selected = { kind: "component", id: comp.id };
 			this.commit();
 			return;
 		}
@@ -210,7 +237,7 @@ export class CircuitEditor {
 
 		const comp = this.hitComponent(e);
 		if (comp) {
-			this.selected = { kind: "component", id: comp.id };
+			this.uiState.selected = { kind: "component", id: comp.id };
 			this.dragging = { id: comp.id, offsetX: p.x - comp.x, offsetY: p.y - comp.y };
 			this.render();
 			return;
@@ -218,12 +245,12 @@ export class CircuitEditor {
 
 		const wire = this.hitWire(e);
 		if (wire) {
-			this.selected = { kind: "wire", id: wire.id };
+			this.uiState.selected = { kind: "wire", id: wire.id };
 			this.render();
 			return;
 		}
 
-		this.selected = null;
+		this.uiState.selected = null;
 		this.render();
 	}
 
@@ -285,8 +312,8 @@ export class CircuitEditor {
 		} else if (e.key.toLowerCase() === "r") {
 			this.rotateSelected();
 		} else if (e.key === "Escape") {
-			this.placing = null;
-			this.selected = null;
+			this.uiState.placing = null;
+			this.uiState.selected = null;
 			this.updateToolbarActiveState();
 			this.render();
 		}
@@ -295,28 +322,28 @@ export class CircuitEditor {
 	// ---------------------------------------------------------------- actions
 
 	private rotateSelected() {
-		if (!this.selected || this.selected.kind !== "component") return;
-		const comp = this.data.components.find((c) => c.id === this.selected!.id);
+		if (!this.uiState.selected || this.uiState.selected.kind !== "component") return;
+		const comp = this.data.components.find((c) => c.id === this.uiState.selected!.id);
 		if (!comp) return;
 		comp.rotation = (comp.rotation + 90) % 360;
 		this.commit();
 	}
 
 	private deleteSelected() {
-		if (!this.selected) return;
-		if (this.selected.kind === "component") {
-			this.data.components = this.data.components.filter((c) => c.id !== this.selected!.id);
-			this.data.wires = this.data.wires.filter((w) => w.from.componentId !== this.selected!.id && w.to.componentId !== this.selected!.id);
+		if (!this.uiState.selected) return;
+		if (this.uiState.selected.kind === "component") {
+			this.data.components = this.data.components.filter((c) => c.id !== this.uiState.selected!.id);
+			this.data.wires = this.data.wires.filter((w) => w.from.componentId !== this.uiState.selected!.id && w.to.componentId !== this.uiState.selected!.id);
 		} else {
-			this.data.wires = this.data.wires.filter((w) => w.id !== this.selected!.id);
+			this.data.wires = this.data.wires.filter((w) => w.id !== this.uiState.selected!.id);
 		}
-		this.selected = null;
+		this.uiState.selected = null;
 		this.commit();
 	}
 
 	private renameSelected() {
-		if (!this.selected || this.selected.kind !== "component") return;
-		this.renameComponent(this.selected.id);
+		if (!this.uiState.selected || this.uiState.selected.kind !== "component") return;
+		this.renameComponent(this.uiState.selected.id);
 	}
 
 	private renameComponent(id: string) {
@@ -362,7 +389,7 @@ export class CircuitEditor {
 		for (const wire of this.data.wires) {
 			const p1 = this.getWorldTerminalPos(wire.from.componentId, wire.from.terminal);
 			const p2 = this.getWorldTerminalPos(wire.to.componentId, wire.to.terminal);
-			const isSelected = this.selected?.kind === "wire" && this.selected.id === wire.id;
+			const isSelected = this.uiState.selected?.kind === "wire" && this.uiState.selected.id === wire.id;
 			const hit = el("line", {
 				x1: p1.x,
 				y1: p1.y,
@@ -406,7 +433,7 @@ export class CircuitEditor {
 			g.dataset.componentId = comp.id;
 			drawComponentSymbol(g, comp.type);
 
-			const isSelected = this.selected?.kind === "component" && this.selected.id === comp.id;
+			const isSelected = this.uiState.selected?.kind === "component" && this.uiState.selected.id === comp.id;
 			if (isSelected) {
 				const def = getLocalTerminalPos(comp.type, "a");
 				const bboxHalf = comp.type === "ground" ? 20 : comp.type === "node" ? 10 : 42;

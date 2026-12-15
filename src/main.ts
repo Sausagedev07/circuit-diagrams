@@ -1,6 +1,6 @@
 import { addIcon, MarkdownPostProcessorContext, MarkdownRenderChild, MarkdownView, Plugin, TFile } from "obsidian";
 import { CircuitData, emptyCircuit } from "./types";
-import { CircuitEditor } from "./CircuitEditor";
+import { CircuitEditor, CircuitUIState, createCircuitUIState } from "./CircuitEditor";
 import { CIRCUIT_ICON_ID, CIRCUIT_ICON_SVG } from "./icon";
 
 const CODE_BLOCK_LANG = "circuit";
@@ -26,6 +26,13 @@ function insertCircuitTemplate(editor: { replaceSelection: (text: string) => voi
 }
 
 export default class CircuitDiagramsPlugin extends Plugin {
+	/**
+	 * Selection/active-tool state per circuit block, keyed by "<file path>:<line>".
+	 * Saving a circuit re-renders the whole block (new CircuitEditor instance),
+	 * so this keeps the selection from resetting on every edit.
+	 */
+	private uiStateByBlock = new Map<string, CircuitUIState>();
+
 	async onload() {
 		addIcon(CIRCUIT_ICON_ID, CIRCUIT_ICON_SVG);
 
@@ -49,6 +56,14 @@ export default class CircuitDiagramsPlugin extends Plugin {
 	private renderCircuitBlock(source: string, el: HTMLElement, ctx: MarkdownPostProcessorContext) {
 		const data = parseCircuitData(source);
 
+		const initialSection = ctx.getSectionInfo(el);
+		const stateKey = `${ctx.sourcePath}:${initialSection ? initialSection.lineStart : "?"}`;
+		let uiState = this.uiStateByBlock.get(stateKey);
+		if (!uiState) {
+			uiState = createCircuitUIState();
+			this.uiStateByBlock.set(stateKey, uiState);
+		}
+
 		const saveToFile = async (next: CircuitData) => {
 			const file = this.app.vault.getAbstractFileByPath(ctx.sourcePath);
 			if (!(file instanceof TFile)) return;
@@ -70,7 +85,7 @@ export default class CircuitDiagramsPlugin extends Plugin {
 			saveTimeout = window.setTimeout(() => saveToFile(next), 150);
 		};
 
-		const editor = new CircuitEditor(el, data, scheduleSave);
+		const editor = new CircuitEditor(el, data, scheduleSave, { uiState });
 
 		class CircuitRenderChild extends MarkdownRenderChild {
 			onunload() {
