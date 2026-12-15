@@ -91,17 +91,12 @@ export function drawComponentSymbol(g: SVGGElement, type: ComponentType) {
 		case "resistor": {
 			g.appendChild(line(-40, 0, -24, 0));
 			g.appendChild(line(24, 0, 40, 0));
-			const pts = [
-				[-24, 0],
-				[-18, -10],
-				[-6, 10],
-				[6, -10],
-				[18, 10],
-				[24, 0],
-			];
 			g.appendChild(
-				el("polyline", {
-					points: pts.map((p) => p.join(",")).join(" "),
+				el("rect", {
+					x: -24,
+					y: -10,
+					width: 48,
+					height: 20,
 					fill: "none",
 					stroke: "currentColor",
 					"stroke-width": 2,
