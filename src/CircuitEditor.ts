@@ -31,9 +31,13 @@ function rotatePoint(x: number, y: number, deg: number): { x: number; y: number 
  * horizontal run. Collapses to a straight line automatically when the two
  * points already share an x or y.
  */
-function orthogonalWirePoints(p1: { x: number; y: number }, p2: { x: number; y: number }): { x: number; y: number }[] {
+function orthogonalWirePoints(
+	p1: { x: number; y: number },
+	p2: { x: number; y: number },
+	bendX?: number
+): { x: number; y: number }[] {
 	if (p1.x === p2.x || p1.y === p2.y) return [p1, p2];
-	const midX = (p1.x + p2.x) / 2;
+	const midX = bendX ?? (p1.x + p2.x) / 2;
 	return [p1, { x: midX, y: p1.y }, { x: midX, y: p2.y }, p2];
 }
 
@@ -92,6 +96,7 @@ export class CircuitEditor {
 
 	private dragging: { id: string; offsetX: number; offsetY: number } | null = null;
 	private wireDraft: { from: { componentId: string; terminal: TerminalName }; x: number; y: number } | null = null;
+	private bendDragging: { wireId: string } | null = null;
 
 	constructor(container: HTMLElement, data: CircuitData, onChange: (data: CircuitData) => void, options: CircuitEditorOptions = {}) {
 		this.container = container;
@@ -254,6 +259,16 @@ export class CircuitEditor {
 		return null;
 	}
 
+	private hitBendHandle(e: MouseEvent): Wire | null {
+		let node = e.target as Element | null;
+		while (node && node !== this.svg) {
+			const id = (node as SVGElement).dataset?.bendHandle;
+			if (id) return this.data.wires.find((w) => w.id === id) ?? null;
+			node = node.parentElement;
+		}
+		return null;
+	}
+
 	private onMouseDown(e: MouseEvent) {
 		if (this.readOnly) return;
 		const p = this.svgPoint(e);
@@ -270,6 +285,14 @@ export class CircuitEditor {
 			this.data.components.push(comp);
 			this.uiState.selected = { kind: "component", id: comp.id };
 			this.commit();
+			return;
+		}
+
+		const bendHandleWire = this.hitBendHandle(e);
+		if (bendHandleWire) {
+			this.uiState.selected = { kind: "wire", id: bendHandleWire.id };
+			this.bendDragging = { wireId: bendHandleWire.id };
+			this.render();
 			return;
 		}
 
@@ -313,6 +336,15 @@ export class CircuitEditor {
 			return;
 		}
 
+		if (this.bendDragging) {
+			const wire = this.data.wires.find((w) => w.id === this.bendDragging!.wireId);
+			if (wire) {
+				wire.bendX = this.snap(p.x);
+				this.render();
+			}
+			return;
+		}
+
 		if (this.wireDraft) {
 			this.wireDraft.x = p.x;
 			this.wireDraft.y = p.y;
@@ -325,6 +357,12 @@ export class CircuitEditor {
 
 		if (this.dragging) {
 			this.dragging = null;
+			this.commit();
+			return;
+		}
+
+		if (this.bendDragging) {
+			this.bendDragging = null;
 			this.commit();
 			return;
 		}
@@ -442,7 +480,8 @@ export class CircuitEditor {
 		for (const wire of this.data.wires) {
 			const p1 = this.getWorldTerminalPos(wire.from.componentId, wire.from.terminal);
 			const p2 = this.getWorldTerminalPos(wire.to.componentId, wire.to.terminal);
-			const points = pointsAttr(orthogonalWirePoints(p1, p2));
+			const wirePoints = orthogonalWirePoints(p1, p2, wire.bendX);
+			const points = pointsAttr(wirePoints);
 			const isSelected = this.uiState.selected?.kind === "wire" && this.uiState.selected.id === wire.id;
 			const hit = el("polyline", {
 				points,
@@ -457,6 +496,23 @@ export class CircuitEditor {
 			line.dataset.wireId = wire.id;
 			if (wire.color) line.style.stroke = wire.color;
 			this.svg.appendChild(line);
+
+			// draggable corner handle: only exists when the wire actually
+			// bends (points.length === 4), and only shown once selected so
+			// it doesn't clutter an untouched diagram.
+			if (isSelected && wirePoints.length === 4) {
+				const bendX = wirePoints[1].x;
+				const handleY = (p1.y + p2.y) / 2;
+				const handle = el("rect", {
+					x: bendX - 6,
+					y: handleY - 6,
+					width: 12,
+					height: 12,
+					class: "circuit-wire-bend-handle",
+				});
+				handle.dataset.bendHandle = wire.id;
+				this.svg.appendChild(handle);
+			}
 		}
 
 		// wire being drawn

@@ -35,6 +35,12 @@ export interface Wire {
 	to: TerminalRef;
 	/** CSS color string; unset falls back to the theme's default wire color */
 	color?: string;
+	/**
+	 * X position of the wire's vertical bend segment, for right-angle routing
+	 * between terminals that aren't aligned. Unset defaults to the midpoint
+	 * between the two terminals; dragging the bend handle sets it explicitly.
+	 */
+	bendX?: number;
 }
 
 export interface CircuitData {

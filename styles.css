@@ -149,6 +149,13 @@
 	pointer-events: none;
 }
 
+.circuit-wire-bend-handle {
+	fill: var(--interactive-accent);
+	stroke: var(--background-primary);
+	stroke-width: 1.5;
+	cursor: ew-resize;
+}
+
 .circuit-label {
 	fill: var(--text-normal);
 	font-size: 15px;
